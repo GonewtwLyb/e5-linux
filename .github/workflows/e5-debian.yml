@@ -1,10 +1,8 @@
 name: e5-debian
 
 # 放到你自己 fork 的 e5-linux 仓库：.github/workflows/e5-debian.yml
-# 手动触发（Actions -> e5-debian -> Run workflow）。
-# 注意：ubuntu-24.04-arm 在公开仓库上免费；私有仓库的 arm64 runner 按分钟计费。
-# 若跑在 amd64 runner 上，需要在 build 前执行 docker/setup-qemu-action 并设
-# DOCKER_DEFAULT_PLATFORM=linux/arm64（会慢很多）。
+# 手动触发：Actions -> e5-debian -> Run workflow
+# ubuntu-24.04-arm 在公开仓库免费；私有仓库的 arm64 runner 按分钟计费。
 
 on:
   workflow_dispatch:
@@ -35,14 +33,25 @@ jobs:
             https://github.com/Enceka/linux-lts-e5 linux-lts-e5
           git -C linux-lts-e5 log --oneline -1
 
-      - name: 放行当前内核树里不存在的 config 选项
+      - name: 适配公开内核树（缺 UMS9620_LPINTC，补 schedutil 依赖）
         working-directory: e5-linux
         run: |
-          touch upstream/config-ignored.txt
-          for s in CONFIG_UCLAMP_TASK CONFIG_UCLAMP_TASK_GROUP CONFIG_UMS9620_LPINTC; do
-            grep -qx "$s" upstream/config-ignored.txt || echo "$s" >> upstream/config-ignored.txt
-          done
-          cat upstream/config-ignored.txt
+          python3 - <<'PY'
+          from pathlib import Path
+
+          cfg = Path('upstream/e5-mainline.config')
+          lines = [l for l in cfg.read_text().splitlines()
+                   if not l.startswith('CONFIG_UMS9620_LPINTC=')]
+          if not any(l.startswith('CONFIG_CPU_FREQ_GOV_SCHEDUTIL=') for l in lines):
+              lines.insert(0, 'CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y')
+          cfg.write_text('\n'.join(lines) + '\n')
+
+          chk = Path('upstream/check-container-support.py')
+          text = chk.read_text()
+          text = text.replace("    'UMS9620_LPINTC': 'ums9620_lpintc',\n", '')
+          chk.write_text(text)
+          PY
+          grep -n "UMS9620_LPINTC" upstream/e5-mainline.config upstream/check-container-support.py || echo "LPINTC 已从配置与检查中移除"
 
       - name: 构建编译容器
         working-directory: e5-linux
