@@ -1,0 +1,89 @@
+name: e5-debian
+
+# 放到你自己 fork 的 e5-linux 仓库：.github/workflows/e5-debian.yml
+# 手动触发（Actions -> e5-debian -> Run workflow）。
+# 注意：ubuntu-24.04-arm 在公开仓库上免费；私有仓库的 arm64 runner 按分钟计费。
+# 若跑在 amd64 runner 上，需要在 build 前执行 docker/setup-qemu-action 并设
+# DOCKER_DEFAULT_PLATFORM=linux/arm64（会慢很多）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: "linux-lts-e5 的分支/标签/提交"
+        default: "e5-6.18"
+        required: true
+      img_mib:
+        description: "rootfs 镜像大小（MiB）"
+        default: "8192"
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - name: 检出 e5-linux（含 installer 子模块）
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: e5-linux
+
+      - name: 检出内核源码
+        run: |
+          git clone --depth 1 -b "${{ inputs.kernel_ref }}" \
+            https://github.com/Enceka/linux-lts-e5 linux-lts-e5
+          git -C linux-lts-e5 log --oneline -1
+
+      - name: 放行当前内核树里不存在的 config 选项
+        working-directory: e5-linux
+        run: |
+          touch upstream/config-ignored.txt
+          for s in CONFIG_UCLAMP_TASK CONFIG_UCLAMP_TASK_GROUP CONFIG_UMS9620_LPINTC; do
+            grep -qx "$s" upstream/config-ignored.txt || echo "$s" >> upstream/config-ignored.txt
+          done
+          cat upstream/config-ignored.txt
+
+      - name: 构建编译容器
+        working-directory: e5-linux
+        run: docker build -t e5-mainline-build upstream
+
+      - name: 编译内核与模块
+        working-directory: e5-linux
+        env:
+          E5_KERNEL_TREE: ${{ github.workspace }}/linux-lts-e5
+          E5_RELEASE: "1"
+        run: bash upstream/build.sh
+
+      - name: 准备静态 busybox（initramfs 用）
+        working-directory: e5-linux
+        run: |
+          mkdir -p work/busybox
+          cd work/busybox
+          curl -fsSLO http://ports.ubuntu.com/ubuntu-ports/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3.1_arm64.deb
+          ar x busybox-static_*.deb
+          tar --zstd -xf data.tar.zst ./usr/bin/busybox
+          ./usr/bin/busybox | head -1
+
+      - name: 构建 Debian rootfs
+        working-directory: e5-linux
+        env:
+          E5_MAINLINE: "1"
+          E5_UPSTREAM_OUT: upstream/out-release
+          E5_IMG_MIB: ${{ inputs.img_mib }}
+        run: bash rootfs/build-rootfs-container.sh
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: e5-debian-parts
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            e5-linux/out/rootfs.ext4
+            e5-linux/upstream/out-release/Image
+            e5-linux/upstream/out-release/Image.lk
+            e5-linux/upstream/out-release/kernel.release
+            e5-linux/upstream/out-release/config
+            e5-linux/upstream/out-release/modules/
+            e5-linux/upstream/out-release/modules.tar
