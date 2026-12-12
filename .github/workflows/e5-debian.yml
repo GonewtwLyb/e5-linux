@@ -53,6 +53,18 @@ jobs:
           PY
           grep -n "UMS9620_LPINTC" upstream/e5-mainline.config upstream/check-container-support.py || echo "LPINTC 已从配置与检查中移除"
 
+      - name: 预拉取基础镜像（Docker Hub 偶发 502，带重试）
+        run: |
+          for img in ubuntu:26.04 debian:trixie; do
+            ok=0
+            for i in 1 2 3 4 5; do
+              if docker pull "$img"; then ok=1; break; fi
+              echo "拉取 $img 失败（第 $i 次），15 秒后重试"; sleep 15
+            done
+            [ "$ok" = 1 ] || { echo "无法拉取 $img"; exit 1; }
+            docker image inspect "$img" >/dev/null
+          done
+
       - name: 构建编译容器
         working-directory: e5-linux
         run: docker build -t e5-mainline-build upstream
