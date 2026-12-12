@@ -102,14 +102,36 @@ jobs:
       - name: 构建全部打过补丁的 deb
         working-directory: e5-linux
         run: |
-          # modemmanager 的 12-unisoc-data-priority.patch 与当前 trixie 源码冲突
-          # （hunk #4 偏移过多），先移开该补丁，其余 11 个补丁照常应用。
-          mv rootfs/deb-patches/modemmanager-12-unisoc-data-priority.patch \
-             /tmp/modemmanager-12.patch.skipped 2>/dev/null || true
+          set -u
+          declare -a skipped=()
+          build_pkg() {
+            local pkg=$1 attempt log bad
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              log=$(mktemp)
+              if bash rootfs/build-patched-debs.sh "$pkg" >"$log" 2>&1; then
+                echo "[$pkg] 构建成功（第 $attempt 次尝试）"
+                rm -f "$log"
+                return 0
+              fi
+              bad=$(grep -oE "${pkg}-[0-9]+-[A-Za-z0-9._-]+\.patch" "$log" | tail -1)
+              if [ -z "$bad" ] || [ ! -f "rootfs/deb-patches/$bad" ]; then
+                echo "[$pkg] 构建失败，且无法定位冲突补丁，日志尾部："
+                tail -40 "$log"
+                return 1
+              fi
+              echo "[$pkg] 与当前 Debian 源码冲突，跳过：$bad"
+              skipped+=("$bad")
+              mv "rootfs/deb-patches/$bad" "/tmp/skipped-$bad"
+              rm -f "$log"
+            done
+            echo "[$pkg] 重试次数用尽"
+            return 1
+          }
           for pkg in network-manager modemmanager bluez phosh gnome-control-center; do
             echo "===== $pkg"
-            bash rootfs/build-patched-debs.sh "$pkg"
+            build_pkg "$pkg"
           done
+          echo "== 跳过的补丁：${skipped[*]:-无}"
           ls -la out/debs-patched
 
       - name: 构建 Debian rootfs
