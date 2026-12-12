@@ -99,9 +99,14 @@ jobs:
           tar --zstd -xf data.tar.zst ./usr/bin/busybox
           ./usr/bin/busybox | head -1
 
-      - name: 构建打过补丁的 network-manager deb
+      - name: 构建全部打过补丁的 deb
         working-directory: e5-linux
-        run: bash rootfs/build-patched-debs.sh network-manager
+        run: |
+          for pkg in network-manager modemmanager bluez phosh gnome-control-center; do
+            echo "===== $pkg"
+            bash rootfs/build-patched-debs.sh "$pkg"
+          done
+          ls -la out/debs-patched
 
       - name: 构建 Debian rootfs
         working-directory: e5-linux
