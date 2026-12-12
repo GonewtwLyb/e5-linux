@@ -115,10 +115,13 @@ jobs:
                 rm -f "$log"
                 return 0
               fi
-              bad=$(grep -oE "${pkg}-[0-9]+-[A-Za-z0-9._-]+\.patch" "$log" | tail -1)
+              bad=""
+              if grep -qE 'hunks? FAILED|patch has fuzz|quilt push|failed patch|does not apply' "$log"; then
+                bad=$(grep -oE "${pkg}-[0-9]+-[A-Za-z0-9._-]+\.patch" "$log" | tail -1)
+              fi
               if [ -z "$bad" ] || [ ! -f "rootfs/deb-patches/$bad" ]; then
-                echo "[$pkg] 构建失败，且无法定位冲突补丁，日志尾部："
-                tail -40 "$log"
+                echo "[$pkg] 构建失败（非补丁冲突），日志尾部："
+                tail -60 "$log"
                 return 1
               fi
               echo "[$pkg] 与当前 Debian 源码冲突，跳过：$bad"
@@ -130,6 +133,17 @@ jobs:
             echo "[$pkg] 重试次数用尽"
             return 1
           }
+          # ModemManager 只保留 01-06 六条核心 Unisoc 补丁；
+          # 07 及以后（SIM 事件/通话守卫/挂断/重探等）与当前 Debian
+          # 1.24.0 源码不兼容，会导致测试文件编译失败。
+          for p in rootfs/deb-patches/modemmanager-*.patch; do
+            [ -e "$p" ] || continue
+            case "$(basename "$p")" in
+              modemmanager-0[1-6]-*) ;;
+              *) mv "$p" "/tmp/skipped-$(basename "$p")"
+                 echo "[modemmanager] 不参与构建：$(basename "$p")" ;;
+            esac
+          done
           for pkg in network-manager modemmanager bluez phosh gnome-control-center; do
             echo "===== $pkg"
             build_pkg "$pkg" || exit 1
