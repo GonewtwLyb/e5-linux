@@ -102,6 +102,10 @@ jobs:
       - name: 构建全部打过补丁的 deb
         working-directory: e5-linux
         run: |
+          # modemmanager 的 12-unisoc-data-priority.patch 与当前 trixie 源码冲突
+          # （hunk #4 偏移过多），先移开该补丁，其余 11 个补丁照常应用。
+          mv rootfs/deb-patches/modemmanager-12-unisoc-data-priority.patch \
+             /tmp/modemmanager-12.patch.skipped 2>/dev/null || true
           for pkg in network-manager modemmanager bluez phosh gnome-control-center; do
             echo "===== $pkg"
             bash rootfs/build-patched-debs.sh "$pkg"
