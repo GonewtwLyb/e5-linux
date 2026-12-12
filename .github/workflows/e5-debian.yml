@@ -33,7 +33,7 @@ jobs:
             https://github.com/Enceka/linux-lts-e5 linux-lts-e5
           git -C linux-lts-e5 log --oneline -1
 
-      - name: 适配公开内核树（缺 UMS9620_LPINTC，补 schedutil 依赖）
+      - name: 适配公开内核树（缺 UMS9620_LPINTC，补 cpufreq/uclamp 依赖链）
         working-directory: e5-linux
         run: |
           python3 - <<'PY'
@@ -42,8 +42,18 @@ jobs:
           cfg = Path('upstream/e5-mainline.config')
           lines = [l for l in cfg.read_text().splitlines()
                    if not l.startswith('CONFIG_UMS9620_LPINTC=')]
-          if not any(l.startswith('CONFIG_CPU_FREQ_GOV_SCHEDUTIL=') for l in lines):
-              lines.insert(0, 'CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y')
+
+          # allnoconfig 基线里 CPU_FREQ 是关的，先把依赖链补齐，
+          # 否则 CPU_FREQ_GOV_SCHEDUTIL / UCLAMP_TASK* 会全部落空。
+          needed = [
+              'CONFIG_CPU_FREQ=y',
+              'CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y',
+              'CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y',
+          ]
+          for line in reversed(needed):
+              key = line.split('=')[0] + '='
+              lines = [l for l in lines if not l.startswith(key)]
+              lines.insert(0, line)
           cfg.write_text('\n'.join(lines) + '\n')
 
           chk = Path('upstream/check-container-support.py')
@@ -51,7 +61,10 @@ jobs:
           text = text.replace("    'UMS9620_LPINTC': 'ums9620_lpintc',\n", '')
           chk.write_text(text)
           PY
-          grep -n "UMS9620_LPINTC" upstream/e5-mainline.config upstream/check-container-support.py || echo "LPINTC 已从配置与检查中移除"
+          echo "== fragment 中的相关配置"
+          grep -nE "CPU_FREQ|UCLAMP|UMS9620_LPINTC" upstream/e5-mainline.config || true
+          echo "== 检查脚本里是否还有 LPINTC 要求"
+          grep -n "UMS9620_LPINTC" upstream/check-container-support.py || echo "已移除"
 
       - name: 预拉取基础镜像（Docker Hub 偶发 502，带重试）
         run: |
