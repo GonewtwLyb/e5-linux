@@ -144,7 +144,7 @@ jobs:
                  echo "[modemmanager] 不参与构建：$(basename "$p")" ;;
             esac
           done
-          for pkg in network-manager modemmanager bluez phosh gnome-control-center; do
+          for pkg in network-manager modemmanager gnome-calls phosh gnome-control-center bluez; do
             echo "===== $pkg"
             build_pkg "$pkg" || exit 1
           done
